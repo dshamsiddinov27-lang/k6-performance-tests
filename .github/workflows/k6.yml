@@ -1,0 +1,45 @@
+name: k6 Performance Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1' # weekly load test
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Which test to run
+        type: choice
+        options: [smoke, load]
+        default: load
+
+jobs:
+  k6:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: grafana/setup-k6-action@v1
+
+      # Smoke on every push/PR; load on schedule or manual run (keeps traffic to the shared demo low)
+      - name: Pick test
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then echo "test=load" >> "$GITHUB_OUTPUT";
+          elif [ -n "${{ inputs.test }}" ]; then echo "test=${{ inputs.test }}" >> "$GITHUB_OUTPUT";
+          else echo "test=smoke" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Run ${{ steps.pick.outputs.test }} test
+        env:
+          K6_WEB_DASHBOARD: 'true'
+          K6_WEB_DASHBOARD_EXPORT: results/${{ steps.pick.outputs.test }}-report.html
+        run: k6 run scripts/${{ steps.pick.outputs.test }}.js
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: k6-${{ steps.pick.outputs.test }}-results
+          path: results/
+          retention-days: 14
